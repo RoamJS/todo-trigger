@@ -18,7 +18,8 @@ import getChildrenLengthByParentUid from "roamjs-components/queries/getChildrenL
 import initializeTodont, { TODONT_MODES } from "./utils/todont";
 
 export default runExtension(async ({ extensionAPI }) => {
-  const toggleTodont = initializeTodont();
+  const { toggle: toggleTodont, cleanup: cleanupTodont } =
+    initializeTodont(extensionAPI);
   extensionAPI.settings.panel.create({
     tabTitle: "TODO Trigger",
     settings: [
@@ -94,8 +95,11 @@ export default runExtension(async ({ extensionAPI }) => {
         action: {
           type: "select",
           items: TODONT_MODES.slice(0),
-          onChange: (e) =>
-            toggleTodont(e.target.value as (typeof TODONT_MODES)[number]),
+          onChange: (choice) => {
+            const value = typeof choice === "string" ? choice : choice.target?.value;
+            const mode = TODONT_MODES.find((item) => item === value);
+            if (mode) toggleTodont(mode);
+          },
         },
       },
     ],
@@ -360,6 +364,9 @@ export default runExtension(async ({ extensionAPI }) => {
     const e = _e as KeyboardEvent;
     if (e.key === "Enter") {
       if (isControl(e)) {
+        // Roam toggles TODO/DONE only on plain Cmd/Ctrl+Enter, so other
+        // Enter chords bound to TODONT Hotkey must not fire TODO/DONE actions.
+        if (e.shiftKey || e.altKey) return;
         const target = e.target as HTMLElement;
         if (target.tagName === "TEXTAREA") {
           const textArea = target as HTMLTextAreaElement;
@@ -500,6 +507,7 @@ export default runExtension(async ({ extensionAPI }) => {
     unload: () => {
       menuListenerActive = false;
       document.removeEventListener("click", clickListener, true);
+      cleanupTodont();
     },
   };
 });
