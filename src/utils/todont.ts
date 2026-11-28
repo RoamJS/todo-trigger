@@ -1,9 +1,9 @@
 import createObserver from "roamjs-components/dom/createObserver";
 import getUids from "roamjs-components/dom/getUids";
 import getTextByBlockUid from "roamjs-components/queries/getTextByBlockUid";
-import updateBlock from "roamjs-components/writes/updateBlock";
+import showToast from "roamjs-components/components/Toast";
 import { OnloadArgs } from "roamjs-components/types";
-import { isArchivedText, toggleArchived } from "./archiveText";
+import { createBulkArchive, toggleArchived } from "./archiveText";
 
 const CLASSNAMES_TO_CHECK = [
   "rm-block-ref",
@@ -30,16 +30,33 @@ const createMobileIcon = (id: string, iconType: string): HTMLButtonElement => {
   return iconButton;
 };
 
-// TODO replace this garbage
-export const replaceText = (text: string): void => {
-  const textArea = document.activeElement as HTMLTextAreaElement;
-  const oldValue = textArea.value;
-  const start = textArea.selectionStart;
-  const end = textArea.selectionEnd;
+const toggleFocusedBlock = async (): Promise<void> => {
   const location = window.roamAlphaAPI.ui.getFocusedBlock();
   if (!location) return;
-  const blockUid = location["block-uid"];
-  window.roamAlphaAPI.updateBlock({ block: { string: text, uid: blockUid } });
+  const uid = location["block-uid"];
+  const editor = document.getElementById(
+    `block-input-${location["window-id"]}-${uid}`,
+  );
+  if (!(editor instanceof HTMLTextAreaElement)) {
+    await window.roamAlphaAPI.updateBlock({
+      block: { uid, string: toggleArchived(getTextByBlockUid(uid)) },
+    });
+    return;
+  }
+  const oldValue = editor.value;
+  const text = toggleArchived(oldValue);
+  const start = editor.selectionStart;
+  const end = editor.selectionEnd;
+  // Roam keeps the editor mounted behind the palette. Update its controlled
+  // input too, so a later blur cannot save the previous draft over this change.
+  const setValue = Object.getOwnPropertyDescriptor(
+    HTMLTextAreaElement.prototype,
+    "value",
+  )?.set;
+  setValue?.call(editor, text);
+  editor.dispatchEvent(new Event("input", { bubbles: true }));
+  await window.roamAlphaAPI.updateBlock({ block: { string: text, uid } });
+  if (document.activeElement !== editor) return;
   const diff = text.length - oldValue.length;
   if (diff !== 0) {
     let index = 0;
@@ -76,42 +93,43 @@ const initializeTodont = (extensionAPI: OnloadArgs["extensionAPI"]) => {
     unloads.clear();
   };
 
-  const archiveBlock = (blockUid: string, value: string) => {
-    updateBlock({ uid: blockUid, text: toggleArchived(value) });
-  };
-
-  const todontCallback = () => {
-    const selectedBlocks = Array.from(
-      document.getElementsByClassName("block-highlight-blue"),
-    );
-    if (selectedBlocks.length > 0) {
-      const blocks = selectedBlocks
-        .map(
-          (d) => d.getElementsByClassName("roam-block")[0] as HTMLDivElement,
-        )
-        .filter((d) => !!d)
-        .map((d) => {
-          const { blockUid } = getUids(d);
-          return { blockUid, value: getTextByBlockUid(blockUid) };
-        });
-      const allArchived = blocks.every(({ value }) => isArchivedText(value));
-      blocks.forEach(({ blockUid, value }) => {
-        if (allArchived || !isArchivedText(value)) archiveBlock(blockUid, value);
-      });
-      return;
-    }
-    if (document.activeElement?.tagName === "TEXTAREA") {
-      const textArea = document.activeElement as HTMLTextAreaElement;
-      replaceText(toggleArchived(textArea.value));
-    }
-  };
-
-  const toggle = (todontMode: typeof TODONT_MODES[number]) => {
+  const toggle = (todontMode: (typeof TODONT_MODES)[number]) => {
     cleanup();
+    if (todontMode === "off") return;
 
-    if (todontMode === "off") {
-      return;
-    }
+    const bulkArchive = createBulkArchive(getTextByBlockUid, (uid, string) =>
+      window.roamAlphaAPI.updateBlock({ block: { uid, string } }),
+    );
+    const todontCallback = async (): Promise<void> => {
+      try {
+        const selected = Array.from(
+          document.getElementsByClassName("block-highlight-blue"),
+        );
+        if (!selected.length) {
+          await toggleFocusedBlock();
+          return;
+        }
+        const uids = selected
+          .map(
+            (el) =>
+              getUids(el.querySelector<HTMLDivElement>(".roam-block")).blockUid,
+          )
+          .filter(Boolean);
+        const failed = await bulkArchive(uids);
+        if (failed)
+          showToast({
+            id: "todont-save",
+            intent: "warning",
+            content: `Could not save ${failed} selected ${failed === 1 ? "block" : "blocks"}. Run TODONT again on the same selection to retry.`,
+          });
+      } catch {
+        showToast({
+          id: "todont-save",
+          intent: "warning",
+          content: "Could not save the archive change. Please try again.",
+        });
+      }
+    };
 
     const archiveCommand = {
       label: ARCHIVE_COMMAND_LABEL,
@@ -180,45 +198,33 @@ const initializeTodont = (extensionAPI: OnloadArgs["extensionAPI"]) => {
         unstyleButton(button);
       }
     };
-    const syncArchivedButtons = (node?: HTMLElement | null) => {
-      if (!node) {
-        return;
-      }
-      if (node instanceof HTMLButtonElement) {
-        syncArchivedButton(node);
-        return;
-      }
-      node.querySelectorAll<HTMLButtonElement>("button").forEach(syncArchivedButton);
-    };
     const strikeClass = "roamjs-todont-strike";
     const ownerSelector = [...CLASSNAMES_TO_CHECK, "rm-zoom-item-content"]
       .map((name) => `.${name}`)
       .join(", ");
-    let struckOwners = new Set<HTMLElement>();
-    const syncStrikethrough = (): void => {
-      if (todontMode !== "strikethrough") return;
-      const owners = new Set<HTMLElement>();
-      document.querySelectorAll(`button.${TODONT_CLASSNAME}`).forEach((button) => {
-        const owner = button.closest<HTMLElement>(ownerSelector);
-        if (owner) owners.add(owner);
-      });
-      struckOwners.forEach((owner) => {
-        if (!owners.has(owner)) owner.classList.remove(strikeClass);
-      });
-      owners.forEach((owner) => {
-        if (!struckOwners.has(owner)) owner.classList.add(strikeClass);
-      });
-      struckOwners = owners;
+    const strike = todontMode === "strikethrough";
+    const buttonSelector = `button.${TODONT_CLASSNAME}`;
+    const syncOwner = (owner: HTMLElement): void => {
+      const archived = Array.from(owner.querySelectorAll(buttonSelector)).some(
+        (button) => button.closest(ownerSelector) === owner,
+      );
+      owner.classList.toggle(strikeClass, archived);
     };
-    if (todontMode === "strikethrough") {
-      // The ordinary TODO observer can set an inline decoration on the same owner.
+    document.body.querySelectorAll("button").forEach(syncArchivedButton);
+    if (strike) {
+      // Ordinary TODO styling may set an inline decoration on the same block.
       css.textContent += `.${strikeClass} { text-decoration: line-through !important; }`;
-      unloads.add(() => struckOwners.forEach((owner) => owner.classList.remove(strikeClass)));
+      document.querySelectorAll(buttonSelector).forEach((button) => {
+        button.closest(ownerSelector)?.classList.add(strikeClass);
+      });
     }
-    syncArchivedButtons(document.body);
-    syncStrikethrough();
     unloads.add(() => {
-      document.querySelectorAll<HTMLButtonElement>(`.${TODONT_CLASSNAME}`).forEach(unstyleButton);
+      document
+        .querySelectorAll<HTMLButtonElement>(buttonSelector)
+        .forEach(unstyleButton);
+      document
+        .querySelectorAll(`.${strikeClass}`)
+        .forEach((el) => el.classList.remove(strikeClass));
     });
 
     let previousActiveElement: HTMLElement | null = null;
@@ -241,12 +247,38 @@ const initializeTodont = (extensionAPI: OnloadArgs["extensionAPI"]) => {
     });
 
     const iconObserver = createObserver((mutationList: MutationRecord[]) => {
-      mutationList.forEach((record) => {
-        if (record.target instanceof HTMLElement) {
-          syncArchivedButtons(record.target);
-        }
+      const owners = new Set<HTMLElement>();
+      const markOwner = (el: Element): void => {
+        if (!strike) return;
+        const owner = el.closest<HTMLElement>(ownerSelector);
+        if (owner) owners.add(owner);
+      };
+      const visit = (button: HTMLButtonElement): void => {
+        syncArchivedButton(button);
+        markOwner(button);
+      };
+      mutationList.forEach(({ target, addedNodes, removedNodes }) => {
+        if (!(target instanceof Element)) return;
+        const changedButton = target.closest<HTMLButtonElement>("button");
+        if (changedButton) visit(changedButton);
+        if (removedNodes.length) markOwner(target);
+        addedNodes.forEach((node) => {
+          if (!(node instanceof Element)) return;
+          if (node instanceof HTMLButtonElement) visit(node);
+          else node.querySelectorAll("button").forEach(visit);
+          if (strike) {
+            if (
+              node instanceof HTMLElement &&
+              node.classList.contains(strikeClass)
+            )
+              owners.add(node);
+            node
+              .querySelectorAll<HTMLElement>(`.${strikeClass}`)
+              .forEach((el) => owners.add(el));
+          }
+        });
       });
-      syncStrikethrough();
+      owners.forEach(syncOwner);
       const mobileBackButton = document.getElementById(
         "mobile-back-icon-button",
       );
