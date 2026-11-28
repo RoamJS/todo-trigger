@@ -116,7 +116,6 @@ const initializeTodont = (extensionAPI: OnloadArgs["extensionAPI"]) => {
     const archiveCommand = {
       label: ARCHIVE_COMMAND_LABEL,
       callback: todontCallback,
-      "default-hotkey": "defmod-shift-enter",
     };
     extensionAPI.ui.commandPalette.addCommand(archiveCommand);
     unloads.add(() => {
