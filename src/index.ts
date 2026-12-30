@@ -16,6 +16,7 @@ import extractRef from "roamjs-components/util/extractRef";
 import extractTag from "roamjs-components/util/extractTag";
 import getChildrenLengthByParentUid from "roamjs-components/queries/getChildrenLengthByParentUid";
 import initializeTodont, { TODONT_MODES } from "./utils/todont";
+import hasTaggedParent from "./utils/hasTaggedParent";
 
 export default runExtension(async ({ extensionAPI }) => {
   const { toggle: toggleTodont, cleanup: cleanupTodont } =
@@ -112,7 +113,7 @@ export default runExtension(async ({ extensionAPI }) => {
     "roam-block",
   ];
 
-  const shouldIgnoreBlock = (value: string, blockUid?: string) => {
+  const shouldIgnoreBlock = (value: string, blockUid?: string): boolean => {
     const ignoreTags = extensionAPI.settings.get("ignore-tags") as string;
     if (!ignoreTags) {
       return false;
@@ -125,25 +126,25 @@ export default runExtension(async ({ extensionAPI }) => {
       .filter((tag) => !!tag);
     return (
       tags.some((tag) => createTagRegex(tag).test(value)) ||
-      (blockUid &&
-        !!window.roamAlphaAPI.q(
-          "[:find ?p :in $ ?uid [?tag ...] :where [?b :block/uid ?uid] [?b :block/parents ?p] [?p :block/refs ?r] [?r :node/title ?tag]]",
-          blockUid,
-          tags,
-        )?.[0])
+      (!!blockUid && hasTaggedParent(blockUid, tags))
     );
   };
 
   const onTodo = (blockUid: string, oldValue: string) => {
-    if (shouldIgnoreBlock(oldValue, blockUid)) {
-      return;
-    }
-    const text = extensionAPI.settings.get("append-text") as string;
-    // Roam's Cmd/Ctrl+Enter prepends TODO to an ARCHIVED block.
-    let value = oldValue.replace(
+    // Roam's Cmd/Ctrl+Enter prepends TODO to an ARCHIVED block. The old marker
+    // has to go for ignored blocks too, or the block keeps both.
+    const restored = oldValue.replace(
       /^(\{\{\[\[TODO\]\]\}\})\s*\{\{\[\[ARCHIVED\]\]\}\}/,
       "$1",
     );
+    if (shouldIgnoreBlock(oldValue, blockUid)) {
+      if (restored !== oldValue) {
+        updateBlock({ uid: blockUid, text: restored });
+      }
+      return;
+    }
+    const text = extensionAPI.settings.get("append-text") as string;
+    let value = restored;
     if (text) {
       const formattedText = ` ${text
         .replace(new RegExp("\\^", "g"), "\\^")

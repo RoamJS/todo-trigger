@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.0
+
+- **Ignore Tags** now also looks at the parent blocks, at any depth. Tag a project once and every task under it is left alone, including the done styling. If you already use Ignore Tags and have such a tag on a parent block, the tasks under it no longer change, and reopening one that was finished earlier keeps the text it got.
+- Restoring an archived task now removes the archived marker even when Ignore Tags leaves the task alone.
+
 ## 1.2.0
 
 - Restore an archived block to TODO with Cmd+Enter on Mac or Ctrl+Enter on Windows. The archived marker is removed and your On Todo settings apply.
