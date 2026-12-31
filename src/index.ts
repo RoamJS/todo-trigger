@@ -16,6 +16,7 @@ import extractRef from "roamjs-components/util/extractRef";
 import extractTag from "roamjs-components/util/extractTag";
 import getChildrenLengthByParentUid from "roamjs-components/queries/getChildrenLengthByParentUid";
 import initializeTodont, { TODONT_MODES } from "./utils/todont";
+import hasTaggedParent from "./utils/hasTaggedParent";
 
 export default runExtension(async ({ extensionAPI }) => {
   const { toggle: toggleTodont, cleanup: cleanupTodont } =
@@ -48,7 +49,7 @@ export default runExtension(async ({ extensionAPI }) => {
         id: "ignore-tags",
         name: "Ignore Tags",
         description:
-          "Comma- or pipe-separated list of tags that should skip TODO/DONE triggers",
+          "Comma- or pipe-separated list of tags that skip TODO/DONE triggers and done styling for the block or any of its parent blocks",
         action: { type: "input", placeholder: "#no-trigger, #skip" },
       },
       {
@@ -112,30 +113,38 @@ export default runExtension(async ({ extensionAPI }) => {
     "roam-block",
   ];
 
-  const shouldIgnoreBlock = (value: string) => {
+  const shouldIgnoreBlock = (value: string, blockUid?: string): boolean => {
     const ignoreTags = extensionAPI.settings.get("ignore-tags") as string;
     if (!ignoreTags) {
       return false;
     }
-    return ignoreTags
+    const tags = ignoreTags
       .split(/[,|]/)
       .map((tag) =>
         tag.trim().replace(/^#/, "").replace(/^\[\[/, "").replace(/\]\]$/, ""),
       )
-      .filter((tag) => !!tag)
-      .some((tag) => createTagRegex(tag).test(value));
+      .filter((tag) => !!tag);
+    return (
+      tags.some((tag) => createTagRegex(tag).test(value)) ||
+      (!!blockUid && hasTaggedParent(blockUid, tags))
+    );
   };
 
   const onTodo = (blockUid: string, oldValue: string) => {
-    if (shouldIgnoreBlock(oldValue)) {
-      return;
-    }
-    const text = extensionAPI.settings.get("append-text") as string;
-    // Roam's Cmd/Ctrl+Enter prepends TODO to an ARCHIVED block.
-    let value = oldValue.replace(
+    // Roam's Cmd/Ctrl+Enter prepends TODO to an ARCHIVED block. The old marker
+    // has to go for ignored blocks too, or the block keeps both.
+    const restored = oldValue.replace(
       /^(\{\{\[\[TODO\]\]\}\})\s*\{\{\[\[ARCHIVED\]\]\}\}/,
       "$1",
     );
+    if (shouldIgnoreBlock(oldValue, blockUid)) {
+      if (restored !== oldValue) {
+        updateBlock({ uid: blockUid, text: restored });
+      }
+      return;
+    }
+    const text = extensionAPI.settings.get("append-text") as string;
+    let value = restored;
     if (text) {
       const formattedText = ` ${text
         .replace(new RegExp("\\^", "g"), "\\^")
@@ -221,7 +230,7 @@ export default runExtension(async ({ extensionAPI }) => {
   };
 
   const onDone = (blockUid: string, oldValue: string) => {
-    if (shouldIgnoreBlock(oldValue)) {
+    if (shouldIgnoreBlock(oldValue, blockUid)) {
       return { explode: false };
     }
     const text = extensionAPI.settings.get("append-text") as string;
@@ -444,7 +453,10 @@ export default runExtension(async ({ extensionAPI }) => {
             const blockUid = getBlockUidFromTarget(input);
             const zoomElement = zoom.firstElementChild
               ?.firstElementChild as HTMLDivElement;
-            if (blockUid && shouldIgnoreBlock(getTextByBlockUid(blockUid))) {
+            if (
+              blockUid &&
+              shouldIgnoreBlock(getTextByBlockUid(blockUid), blockUid)
+            ) {
               unstyleBlock(zoomElement);
             } else {
               styleBlock(zoomElement);
@@ -456,7 +468,10 @@ export default runExtension(async ({ extensionAPI }) => {
           ).find((d) => !!d);
           if (block) {
             const blockUid = getBlockUidFromTarget(input);
-            if (blockUid && shouldIgnoreBlock(getTextByBlockUid(blockUid))) {
+            if (
+              blockUid &&
+              shouldIgnoreBlock(getTextByBlockUid(blockUid), blockUid)
+            ) {
               unstyleBlock(block);
               return;
             }
