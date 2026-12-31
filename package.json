@@ -1,12 +1,13 @@
 {
   "name": "todo-trigger",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "description": "Tie special actions to converting between TODOs and DONEs!",
   "main": "./build/main.js",
   "scripts": {
     "prebuild:roam": "npm install",
     "build:roam": "samepage build --dry",
-    "start": "samepage dev"
+    "start": "samepage dev",
+    "test": "node --test"
   },
   "license": "MIT",
   "tags": [

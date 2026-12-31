@@ -53,7 +53,9 @@ When None are configured, nothing happens.
 
 TODONT Mode allows users to archive todos, by replacing the `{{[[TODO]]}}` with a `{{[[ARCHIVED]]}}`. To enable, switch on `icon` in the `TODONT MODE` field in your Roam Depot Settings.
 
-To archive a `TODO`, just hit CMD+SHIFT+ENTER (CTRL in windows). In the text area it inserts `{{[[ARCHIVED]]}}` at the beginning of the block. Any TODOs or DONEs will be replaced with an ARCHIVED. If an ARCHIVED exists, it will be cleared. If none of the above exists, an ARCHIVED is inserted in the block.
+With TODONT Mode on, run **TODONT Hotkey** from the command palette. The command has no default keyboard shortcut. To assign one, open **Settings → Hotkeys** and find **TODONT Hotkey**. If you previously used Cmd+Shift+Enter (Ctrl+Shift+Enter on Windows) to archive, choose your preferred binding there.
+
+Archiving replaces TODO or DONE with ARCHIVED and adds ARCHIVED to a plain block. Using the command on an archived block clears the marker. With several blocks selected, the command archives the remaining blocks. Running it on an entirely archived selection clears the markers.
 
 To change the CSS styling of the archive display, you'll want to change the CSS associated with the `roamjs-todont` class.
 
